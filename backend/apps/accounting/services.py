@@ -14,6 +14,10 @@ def post_balanced_entry(
     description: str,
     lines: list[tuple[Account, int, int]],
 ) -> JournalEntry:
+    existing = JournalEntry.objects.filter(reference_code=reference_code).first()
+    if existing:
+        return existing
+
     if not lines:
         raise UnbalancedEntryError("سند حسابداری باید حداقل یک ردیف داشته باشد.")
 

@@ -81,7 +81,10 @@ def test_end_to_end_cart_checkout_inventory_and_accounting(settings):
     from apps.inventory.models import StockLevel, Warehouse
 
     user = User.objects.create_user("09124444444")
-    product = CanonicalProduct.objects.filter(status=CanonicalProduct.Status.PUBLISHED).first()
+    product = CanonicalProduct.objects.filter(
+        status=CanonicalProduct.Status.PUBLISHED,
+        supply_mode__in=[CanonicalProduct.SupplyMode.OWNED, CanonicalProduct.SupplyMode.HYBRID],
+    ).first()
     wh = Warehouse.objects.create(name="انبار مرکزی", code="THR-MAIN")
     StockLevel.objects.create(warehouse=wh, product=product, owned_qty=5)
 
@@ -109,3 +112,60 @@ def test_end_to_end_cart_checkout_inventory_and_accounting(settings):
     orders_res = client.get("/api/orders/")
     assert orders_res.status_code == 200
     assert len(orders_res.json()["orders"]) == 1
+
+
+@pytest.mark.django_db
+def test_checkout_atomicity_rollback_and_cart_preserved(settings):
+    settings.DEBUG = True
+    call_command("seed_demo_data")
+    from rest_framework.test import APIClient
+    from apps.accounting.models import JournalEntry
+    from apps.inventory.models import InventoryMovement, StockLevel, StockReservation, Warehouse
+    from apps.orders.models import CartItem
+
+    user = User.objects.create_user("09125555555")
+    products = list(CanonicalProduct.objects.filter(status=CanonicalProduct.Status.PUBLISHED)[:2])
+    wh = Warehouse.objects.create(name="انبار اتمیک", code="THR-ATOM")
+    StockLevel.objects.create(warehouse=wh, product=products[0], owned_qty=5)
+    StockLevel.objects.create(warehouse=wh, product=products[1], owned_qty=1)
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.post("/api/cart/items/", {"product_id": products[0].id, "quantity": 2}, format="json")
+    client.post("/api/cart/items/", {"product_id": products[1].id, "quantity": 3}, format="json")
+
+    res = client.post("/api/checkout/", {"simulate_payment": True}, format="json")
+    assert res.status_code == 409
+
+    # Entire transaction rolled back
+    assert Order.objects.count() == 0
+    assert StockReservation.objects.count() == 0
+    assert InventoryMovement.objects.count() == 0
+    assert JournalEntry.objects.count() == 0
+    assert StockLevel.objects.get(warehouse=wh, product=products[0]).reserved_qty == 0
+    # Cart preserved
+    assert CartItem.objects.filter(cart__user=user).count() == 2
+
+
+@pytest.mark.django_db
+def test_checkout_idempotency_key_replay(settings):
+    settings.DEBUG = True
+    call_command("seed_demo_data")
+    from rest_framework.test import APIClient
+    from apps.inventory.models import StockLevel, Warehouse
+
+    user = User.objects.create_user("09126666666")
+    product = CanonicalProduct.objects.filter(status=CanonicalProduct.Status.PUBLISHED).first()
+    wh = Warehouse.objects.create(name="انبار تکرار", code="THR-IDEM")
+    StockLevel.objects.create(warehouse=wh, product=product, owned_qty=10)
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.post("/api/cart/items/", {"product_id": product.id, "quantity": 1}, format="json")
+
+    r1 = client.post("/api/checkout/", {"simulate_payment": True, "idempotency_key": "chk-001"}, format="json")
+    assert r1.status_code == 201
+    r2 = client.post("/api/checkout/", {"simulate_payment": True, "idempotency_key": "chk-001"}, format="json")
+    assert r2.status_code == 200
+    assert r2.json()["idempotent_replay"] is True
+    assert Order.objects.count() == 1

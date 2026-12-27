@@ -100,6 +100,10 @@ OTP_MAX_REQUESTS_PER_WINDOW = int(os.environ.get("OTP_MAX_REQUESTS_PER_WINDOW", 
 PASSWORD_LOGIN_MAX_ATTEMPTS = int(os.environ.get("PASSWORD_LOGIN_MAX_ATTEMPTS", "5"))
 PASSWORD_LOGIN_WINDOW_MINUTES = int(os.environ.get("PASSWORD_LOGIN_WINDOW_MINUTES", "10"))
 
+# Configurable checkout defaults (dev defaults; override per business policy)
+DEFAULT_SHIPPING_TOMAN = int(os.environ.get("DEFAULT_SHIPPING_TOMAN", "50000"))
+DEFAULT_PRICE_LOCK_MINUTES = int(os.environ.get("DEFAULT_PRICE_LOCK_MINUTES", "15"))
+
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
