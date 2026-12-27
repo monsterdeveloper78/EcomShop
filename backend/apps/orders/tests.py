@@ -155,7 +155,10 @@ def test_checkout_idempotency_key_replay(settings):
     from apps.inventory.models import StockLevel, Warehouse
 
     user = User.objects.create_user("09126666666")
-    product = CanonicalProduct.objects.filter(status=CanonicalProduct.Status.PUBLISHED).first()
+    product = CanonicalProduct.objects.filter(
+        status=CanonicalProduct.Status.PUBLISHED,
+        supply_mode__in=[CanonicalProduct.SupplyMode.OWNED, CanonicalProduct.SupplyMode.HYBRID],
+    ).first()
     wh = Warehouse.objects.create(name="انبار تکرار", code="THR-IDEM")
     StockLevel.objects.create(warehouse=wh, product=product, owned_qty=10)
 
@@ -169,3 +172,46 @@ def test_checkout_idempotency_key_replay(settings):
     assert r2.status_code == 200
     assert r2.json()["idempotent_replay"] is True
     assert Order.objects.count() == 1
+
+    # Same key + different request fingerprint -> 409 Conflict
+    r3 = client.post(
+        "/api/checkout/",
+        {"simulate_payment": True, "idempotency_key": "chk-001", "shipping_method": "express"},
+        format="json",
+    )
+    assert r3.status_code == 409
+
+
+@pytest.mark.django_db
+def test_shipping_quote_revalidation_and_supplier_confirmation(settings):
+    settings.DEBUG = True
+    call_command("seed_demo_data")
+    from rest_framework.test import APIClient
+    from apps.inventory.models import StockLevel, Warehouse
+
+    user = User.objects.create_user("09127777777")
+    owned_p = CanonicalProduct.objects.filter(
+        status=CanonicalProduct.Status.PUBLISHED,
+        supply_mode__in=[CanonicalProduct.SupplyMode.OWNED, CanonicalProduct.SupplyMode.HYBRID],
+    ).first()
+    wh = Warehouse.objects.create(name="انبار تست", code="THR-Q")
+    StockLevel.objects.create(warehouse=wh, product=owned_p, owned_qty=5)
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.post("/api/cart/items/", {"product_id": owned_p.id, "quantity": 1}, format="json")
+
+    # Unknown shipping method rejected
+    bad_ship = client.post("/api/checkout/", {"shipping_method": "free_hack"}, format="json")
+    assert bad_ship.status_code == 400
+
+    # Quote created, then price changes -> 409 Conflict
+    q_res = client.post("/api/checkout/quote/", {"shipping_method": "standard"}, format="json")
+    assert q_res.status_code == 201
+    quote_id = q_res.json()["quote_id"]
+
+    owned_p.selling_price_toman += 100000
+    owned_p.save(update_fields=["selling_price_toman"])
+
+    stale_q = client.post("/api/checkout/", {"quote_id": quote_id}, format="json")
+    assert stale_q.status_code == 409

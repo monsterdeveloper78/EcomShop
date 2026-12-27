@@ -16,6 +16,15 @@ def post_balanced_entry(
 ) -> JournalEntry:
     existing = JournalEntry.objects.filter(reference_code=reference_code).first()
     if existing:
+        existing_sig = sorted(
+            (l.account_id, l.debit_toman, l.credit_toman)
+            for l in existing.lines.all()
+        )
+        new_sig = sorted((acc.id, d, c) for acc, d, c in lines)
+        if existing_sig != new_sig:
+            raise UnbalancedEntryError(
+                "سند حسابداری با این شناسه قبلاً با مبالغ متفاوت ثبت شده است."
+            )
         return existing
 
     if not lines:

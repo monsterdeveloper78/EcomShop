@@ -25,7 +25,8 @@ class Order(models.Model):
     }
 
     order_code = models.CharField(max_length=40, unique=True)
-    checkout_idempotency_key = models.CharField(max_length=100, unique=True, null=True, blank=True)
+    checkout_idempotency_key = models.CharField(max_length=100, null=True, blank=True)
+    checkout_request_hash = models.CharField(max_length=64, blank=True, default="")
     user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="orders")
     status = models.CharField(max_length=30, choices=Status.choices, default=Status.PENDING_PAYMENT)
     total_toman = models.BigIntegerField(default=0)
@@ -75,3 +76,13 @@ class CartItem(models.Model):
 
     class Meta:
         unique_together = ("cart", "product")
+
+
+class CheckoutQuote(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="checkout_quotes")
+    shipping_method = models.CharField(max_length=40, default="standard")
+    shipping_toman = models.BigIntegerField()
+    total_toman = models.BigIntegerField()
+    items_snapshot = models.JSONField(default=list)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)

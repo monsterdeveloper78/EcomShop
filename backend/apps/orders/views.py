@@ -1,7 +1,10 @@
-import secrets
+import hashlib
+import json
+from datetime import timedelta
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -12,8 +15,9 @@ from apps.accounting.services import post_balanced_entry
 from apps.catalog.models import CanonicalProduct
 from apps.inventory.models import StockLevel
 from apps.inventory.services import InsufficientStockError, reserve_owned_stock
-from .models import Cart, CartItem, Order
+from .models import Cart, CartItem, CheckoutQuote, Order
 from .services import create_order_snapshot, verify_payment_idempotent
+from .shipping import resolve_shipping_fee
 
 
 @api_view(["GET"])
@@ -75,18 +79,99 @@ def cart_remove_item(request, item_id: int):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+def checkout_quote_view(request):
+    shipping_method = str(request.data.get("shipping_method", "standard")).strip()
+    try:
+        shipping_toman = resolve_shipping_fee(shipping_method)
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    cart = get_object_or_404(Cart, user=request.user)
+    cart_items = list(cart.items.select_related("product").all())
+    if not cart_items:
+        return Response({"detail": "سبد خرید خالی است."}, status=status.HTTP_400_BAD_REQUEST)
+
+    snapshot = []
+    subtotal = 0
+    for ci in cart_items:
+        snapshot.append(
+            {
+                "product_id": ci.product_id,
+                "quantity": ci.quantity,
+                "unit_price_toman": ci.product.selling_price_toman,
+            }
+        )
+        subtotal += ci.product.selling_price_toman * ci.quantity
+
+    lock_minutes = getattr(settings, "DEFAULT_PRICE_LOCK_MINUTES", 15)
+    quote = CheckoutQuote.objects.create(
+        user=request.user,
+        shipping_method=shipping_method,
+        shipping_toman=shipping_toman,
+        total_toman=subtotal + shipping_toman,
+        items_snapshot=snapshot,
+        expires_at=timezone.now() + timedelta(minutes=lock_minutes),
+    )
+    return Response(
+        {
+            "quote_id": quote.id,
+            "shipping_method": quote.shipping_method,
+            "shipping_toman": quote.shipping_toman,
+            "total_toman": quote.total_toman,
+            "expires_at": quote.expires_at,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+
+
+def _request_fingerprint(shipping_method: str, quote_id, simulate_payment: bool) -> str:
+    payload = json.dumps(
+        {
+            "shipping_method": shipping_method,
+            "quote_id": quote_id,
+            "simulate_payment": simulate_payment,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def checkout_view(request):
+    shipping_method = str(request.data.get("shipping_method", "standard")).strip()
+    try:
+        shipping_toman = resolve_shipping_fee(shipping_method)
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    quote_id = request.data.get("quote_id")
+    simulate_payment = bool(request.data.get("simulate_payment", False))
+    confirm_supplier_estimate = bool(request.data.get("confirm_supplier_estimate", False))
+    if simulate_payment and not settings.DEBUG:
+        return Response(
+            {"detail": "شبیه‌ساز پرداخت در محیط تولید غیرفعال است."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     idempotency_key = (
         request.headers.get("X-Idempotency-Key")
         or request.data.get("idempotency_key")
         or None
     )
+    req_hash = _request_fingerprint(shipping_method, quote_id, simulate_payment)
+
     if idempotency_key:
         existing_order = Order.objects.filter(
             checkout_idempotency_key=idempotency_key,
             user=request.user,
         ).first()
         if existing_order:
+            if existing_order.checkout_request_hash != req_hash:
+                return Response(
+                    {"detail": "کلید یکتا با درخواست متفاوت قبلاً استفاده شده است."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             return Response(
                 {
                     "order_code": existing_order.order_code,
@@ -97,19 +182,7 @@ def checkout_view(request):
                 status=status.HTTP_200_OK,
             )
 
-    shipping_toman = int(
-        request.data.get("shipping_toman", getattr(settings, "DEFAULT_SHIPPING_TOMAN", 50000))
-    )
-    if shipping_toman < 0:
-        return Response({"detail": "هزینه ارسال نمی‌تواند منفی باشد."}, status=status.HTTP_400_BAD_REQUEST)
-
     price_lock_minutes = getattr(settings, "DEFAULT_PRICE_LOCK_MINUTES", 15)
-    simulate_payment = bool(request.data.get("simulate_payment", False))
-    if simulate_payment and not settings.DEBUG:
-        return Response(
-            {"detail": "شبیه‌ساز پرداخت در محیط تولید غیرفعال است."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
 
     try:
         with transaction.atomic():
@@ -117,6 +190,20 @@ def checkout_view(request):
             cart_items = list(cart.items.select_related("product").all())
             if not cart_items:
                 return Response({"detail": "سبد خرید خالی است."}, status=status.HTTP_400_BAD_REQUEST)
+
+            if quote_id is not None:
+                quote = get_object_or_404(CheckoutQuote, id=quote_id, user=request.user)
+                if timezone.now() > quote.expires_at:
+                    raise InsufficientStockError("پیش‌فاکتور منقضی شده است؛ لطفاً دوباره تأیید کنید.")
+                quoted_prices = {
+                    item["product_id"]: item["unit_price_toman"]
+                    for item in quote.items_snapshot
+                }
+                for ci in cart_items:
+                    if quoted_prices.get(ci.product_id) != ci.product.selling_price_toman:
+                        raise InsufficientStockError(
+                            "قیمت کالا تغییر کرده است؛ لطفاً پیش‌فاکتور جدید را تأیید کنید."
+                        )
 
             for ci in cart_items:
                 if ci.product.status != CanonicalProduct.Status.PUBLISHED:
@@ -132,7 +219,8 @@ def checkout_view(request):
             )
             if idempotency_key:
                 order.checkout_idempotency_key = idempotency_key
-                order.save(update_fields=["checkout_idempotency_key"])
+                order.checkout_request_hash = req_hash
+                order.save(update_fields=["checkout_idempotency_key", "checkout_request_hash"])
 
             for ci in cart_items:
                 if ci.product.supply_mode in (
@@ -151,7 +239,10 @@ def checkout_view(request):
                         reference_code=order.order_code,
                     )
                 else:
-                    # External supplier fulfillment: require fresh offer with sufficient estimate
+                    if not confirm_supplier_estimate:
+                        raise InsufficientStockError(
+                            f"کالای «{ci.product.title}» نیازمند تأیید تأمین‌کننده است."
+                        )
                     fresh_offer = ci.product.supplier_offers.filter(
                         freshness_status="fresh",
                         stock_estimate__gte=ci.quantity,
@@ -186,6 +277,23 @@ def checkout_view(request):
                 )
 
             cart.items.all().delete()
+    except IntegrityError:
+        if idempotency_key:
+            existing_order = Order.objects.filter(
+                checkout_idempotency_key=idempotency_key,
+                user=request.user,
+            ).first()
+            if existing_order:
+                return Response(
+                    {
+                        "order_code": existing_order.order_code,
+                        "status": existing_order.status,
+                        "total_toman": existing_order.total_toman,
+                        "idempotent_replay": True,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+        return Response({"detail": "تضاد در ثبت سفارش."}, status=status.HTTP_409_CONFLICT)
     except InsufficientStockError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
     except ValueError as exc:
