@@ -1,0 +1,40 @@
+import pytest
+from django.core.management import call_command
+
+from apps.accounts.models import User
+from apps.catalog.models import CanonicalProduct
+from apps.orders.models import Order
+from apps.orders.services import create_order_snapshot, verify_payment_idempotent
+
+
+@pytest.mark.django_db
+def test_order_snapshot_payment_idempotency_and_transitions():
+    call_command("seed_demo_data")
+    user = User.objects.create_user("09123333333")
+    product = CanonicalProduct.objects.filter(status=CanonicalProduct.Status.PUBLISHED).first()
+
+    order = create_order_snapshot(user=user, items=[(product, 2)], shipping_toman=50000)
+    assert order.total_toman == product.selling_price_toman * 2 + 50000
+    assert order.status == Order.Status.PENDING_PAYMENT
+
+    tx1, created1 = verify_payment_idempotent(
+        order=order,
+        idempotency_key="pay-key-001",
+        amount_toman=order.total_toman,
+    )
+    assert created1 is True
+    order.refresh_from_db()
+    assert order.status == Order.Status.PAID
+
+    # Duplicate callback replay is idempotent
+    tx2, created2 = verify_payment_idempotent(
+        order=order,
+        idempotency_key="pay-key-001",
+        amount_toman=order.total_toman,
+    )
+    assert created2 is False
+    assert tx2.id == tx1.id
+
+    # Invalid state transition is rejected
+    with pytest.raises(ValueError):
+        order.transition_to(Order.Status.DELIVERED)

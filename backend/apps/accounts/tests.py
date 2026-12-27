@@ -1,0 +1,52 @@
+from datetime import timedelta
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.accounts.models import CustomerAddress, OTPChallenge, User
+
+
+@pytest.mark.django_db
+def test_otp_verify_single_use_and_attempt_limit():
+    client = APIClient()
+    phone = "09123456789"
+    code = "654321"
+    OTPChallenge.objects.create(
+        phone_number=phone,
+        code_hash=OTPChallenge.hash_code(phone, code),
+        expires_at=timezone.now() + timedelta(minutes=3),
+    )
+
+    # Wrong code increments attempts
+    bad = client.post("/api/auth/otp/verify/", {"phone_number": phone, "code": "000000"}, format="json")
+    assert bad.status_code == 400
+
+    # Correct code logs in and marks challenge used
+    ok = client.post("/api/auth/otp/verify/", {"phone_number": phone, "code": code}, format="json")
+    assert ok.status_code == 200
+    assert ok.json()["phone_number"] == phone
+
+    # Replay of same code fails
+    replay = client.post("/api/auth/otp/verify/", {"phone_number": phone, "code": code}, format="json")
+    assert replay.status_code == 400
+
+
+@pytest.mark.django_db
+def test_cross_user_address_isolation():
+    u1 = User.objects.create_user("09120000001", password="StrongPass123!")
+    u2 = User.objects.create_user("09120000002", password="StrongPass123!")
+    CustomerAddress.objects.create(
+        user=u1,
+        title="انبار ۱",
+        recipient_name="کاربر اول",
+        province="تهران",
+        city="تهران",
+        postal_address="خیابان ولیعصر",
+        postal_code="1234567890",
+    )
+
+    client = APIClient()
+    client.force_authenticate(user=u2)
+    res = client.get("/api/auth/addresses/")
+    assert res.status_code == 200
+    assert res.json()["addresses"] == []

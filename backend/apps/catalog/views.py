@@ -1,0 +1,271 @@
+from decimal import Decimal
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from apps.core.money import apply_percentage_markup
+from .models import CanonicalProduct, Category, Supplier
+
+
+def _serialize_product_card(product: CanonicalProduct) -> dict:
+    return {
+        "id": product.id,
+        "title": product.title,
+        "slug": product.slug,
+        "model_code": product.model_code,
+        "brand": product.brand.name,
+        "category": product.category.name,
+        "category_slug": product.category.slug,
+        "supply_mode": product.supply_mode,
+        "supply_label": product.get_supply_mode_display(),
+        "status": product.status,
+        "selling_price_toman": product.selling_price_toman,
+        "owned_stock": product.owned_stock,
+        "rating": float(product.rating),
+        "review_count": product.review_count,
+        "image_url": product.image_url,
+        "is_featured": product.is_featured,
+    }
+
+
+@api_view(["GET"])
+def storefront_home(request):
+    categories = [
+        {"id": c.id, "name": c.name, "slug": c.slug}
+        for c in Category.objects.all()
+    ]
+    featured_qs = CanonicalProduct.objects.filter(
+        status=CanonicalProduct.Status.PUBLISHED
+    ).select_related("brand", "category")[:8]
+
+    return Response(
+        {
+            "brand_name": "نوبازار",
+            "is_sample_data": True,
+            "categories": categories,
+            "hero": {
+                "badge": "انتخاب فصل · نسخه نمونه توسعه",
+                "title": "فناوری و لوازم روزمره با تأمین شفاف و گارانتی معتبر",
+                "subtitle": (
+                    "خرید مستقیم از انبار نوبازار یا تأمین‌کنندگان مجاز با قیمت‌گذاری دقیق "
+                    "به تومان و پیگیری لحظه‌ای سفارش."
+                ),
+                "cta_label": "مشاهده محصولات منتخب",
+            },
+            "featured_products": [_serialize_product_card(p) for p in featured_qs],
+            "smart_choice": {
+                "title": "انتخاب هوشمندانه",
+                "description": (
+                    "نوبازار موجودی انبار خود را با پیشنهادهای تأمین‌کنندگان معتبر مقایسه می‌کند "
+                    "تا بهترین ترکیب قیمت، زمان ارسال و گارانتی را به شما نمایش دهد."
+                ),
+            },
+        }
+    )
+
+
+@api_view(["GET"])
+def product_detail(request, slug: str):
+    product = get_object_or_404(
+        CanonicalProduct.objects.select_related("brand", "category"),
+        slug=slug,
+        status=CanonicalProduct.Status.PUBLISHED,
+    )
+    offers = [
+        {
+            "id": o.id,
+            "supplier_name": o.supplier.name,
+            "delivery_days": o.delivery_days,
+            "warranty_text": o.warranty_text,
+            "stock_estimate": o.stock_estimate,
+            "freshness_status": o.freshness_status,
+        }
+        for o in product.supplier_offers.select_related("supplier").all()
+    ]
+    return Response(
+        {
+            **_serialize_product_card(product),
+            "warranty_summary": product.warranty_summary,
+            "shipping_summary": product.shipping_summary,
+            "color_name": product.color_name,
+            "short_description": product.short_description,
+            "description": product.description,
+            "features": product.features_json,
+            "specifications": product.specs_json,
+            "supplier_offers": offers,
+        }
+    )
+
+
+@api_view(["GET"])
+def admin_dashboard(request):
+    total_products = CanonicalProduct.objects.count()
+    published_count = CanonicalProduct.objects.filter(
+        status=CanonicalProduct.Status.PUBLISHED
+    ).count()
+    unpublished_count = CanonicalProduct.objects.exclude(
+        status=CanonicalProduct.Status.PUBLISHED
+    ).count()
+    suppliers = [
+        {
+            "id": s.id,
+            "name": s.name,
+            "code": s.code,
+            "sync_status": s.sync_status,
+            "reliability_score": s.reliability_score,
+            "is_active": s.is_active,
+        }
+        for s in Supplier.objects.all()
+    ]
+
+    return Response(
+        {
+            "is_sample_data": True,
+            "kpis": {
+                "online_users": 142,
+                "sales_toman": 184500000,
+                "profit_toman": 27675000,
+                "orders_count": 38,
+            },
+            "weekly_sales": [
+                {"day": "شنبه", "sales_toman": 21000000},
+                {"day": "یکشنبه", "sales_toman": 24500000},
+                {"day": "دوشنبه", "sales_toman": 19800000},
+                {"day": "سه‌شنبه", "sales_toman": 28400000},
+                {"day": "چهارشنبه", "sales_toman": 31200000},
+                {"day": "پنج‌شنبه", "sales_toman": 35600000},
+                {"day": "جمعه", "sales_toman": 24000000},
+            ],
+            "attention_items": [
+                {
+                    "id": "att-1",
+                    "title": f"{unpublished_count} محصول در انتظار بررسی و انتشار",
+                    "severity": "warning",
+                },
+                {
+                    "id": "att-2",
+                    "title": "موجودی ۲ قلم کالا در انبار تهران کمتر از آستانه است",
+                    "severity": "info",
+                },
+            ],
+            "recent_orders": [
+                {
+                    "order_code": "NB-1405-1042",
+                    "customer": "سارا محمدی (نمونه)",
+                    "total_toman": 14800000,
+                    "status": "در حال آماده‌سازی",
+                },
+                {
+                    "order_code": "NB-1405-1041",
+                    "customer": "امیرحسین رضایی (نمونه)",
+                    "total_toman": 6250000,
+                    "status": "ارسال شده",
+                },
+                {
+                    "order_code": "NB-1405-1040",
+                    "customer": "مریم کریمی (نمونه)",
+                    "total_toman": 31900000,
+                    "status": "تأیید پرداخت",
+                },
+            ],
+            "suppliers": suppliers,
+            "catalog_summary": {
+                "total_products": total_products,
+                "published_count": published_count,
+            },
+        }
+    )
+
+
+@api_view(["GET"])
+def admin_product_hub(request):
+    q = request.GET.get("q", "").strip()
+    status_filter = request.GET.get("status", "").strip()
+
+    qs = CanonicalProduct.objects.select_related("brand", "category").prefetch_related(
+        "supplier_offers__supplier"
+    )
+    if q:
+        qs = qs.filter(Q(title__icontains=q) | Q(model_code__icontains=q))
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+
+    products_data = []
+    for p in qs:
+        offers = [
+            {
+                "id": o.id,
+                "supplier_name": o.supplier.name,
+                "supplier_sku": o.supplier_sku,
+                "acquisition_cost_toman": o.acquisition_cost_toman,
+                "stock_estimate": o.stock_estimate,
+                "delivery_days": o.delivery_days,
+                "warranty_text": o.warranty_text,
+                "freshness_status": o.freshness_status,
+                "is_selected": o.is_selected,
+            }
+            for o in p.supplier_offers.all()
+        ]
+        # Default 15% markup preview using exact Decimal arithmetic
+        proposed_price = apply_percentage_markup(p.base_cost_toman, Decimal("15"))
+        products_data.append(
+            {
+                **_serialize_product_card(p),
+                "status_label": p.get_status_display(),
+                "base_cost_toman": p.base_cost_toman,
+                "proposed_selling_price_toman": proposed_price,
+                "profit_rule_label": "حاشیه استاندارد ۱۵٪",
+                "supplier_offers": offers,
+            }
+        )
+
+    total = CanonicalProduct.objects.count()
+    unpublished = CanonicalProduct.objects.exclude(
+        status=CanonicalProduct.Status.PUBLISHED
+    ).count()
+    active_sources = Supplier.objects.filter(is_active=True).count()
+    matches_count = sum(len(p["supplier_offers"]) for p in products_data)
+
+    return Response(
+        {
+            "counts": {
+                "products": total,
+                "matches": matches_count,
+                "unpublished": unpublished,
+                "active_sources": active_sources,
+            },
+            "products": products_data,
+        }
+    )
+
+
+@api_view(["POST"])
+def admin_product_publish(request, product_id: int):
+    product = get_object_or_404(CanonicalProduct, id=product_id)
+    proposed_price = request.data.get("selling_price_toman", product.selling_price_toman)
+    try:
+        proposed_price = int(proposed_price)
+    except (TypeError, ValueError):
+        return Response(
+            {"detail": "قیمت فروش نامعتبر است."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if proposed_price < product.base_cost_toman:
+        return Response(
+            {"detail": "قیمت فروش نمی‌تواند کمتر از قیمت تمام‌شده باشد."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    product.selling_price_toman = proposed_price
+    product.status = CanonicalProduct.Status.PUBLISHED
+    product.save(update_fields=["selling_price_toman", "status", "updated_at"])
+    return Response(
+        {
+            "id": product.id,
+            "status": product.status,
+            "selling_price_toman": product.selling_price_toman,
+        }
+    )
