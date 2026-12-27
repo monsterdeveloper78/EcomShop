@@ -92,18 +92,18 @@ export default function StorefrontHomePage() {
             >
               پنل مدیریت
             </Link>
-            <button
-              type="button"
+            <Link
+              href="/account"
               className="px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--highlight)]/40 transition-colors"
             >
               حساب کاربری
-            </button>
-            <button
-              type="button"
+            </Link>
+            <Link
+              href="/checkout"
               className="px-4 py-2 rounded-xl bg-[var(--primary)] text-white font-medium hover:opacity-95 transition-opacity"
             >
-              سبد خرید (۰)
-            </button>
+              سبد خرید
+            </Link>
           </nav>
         </div>
 

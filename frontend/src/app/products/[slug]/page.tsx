@@ -177,7 +177,18 @@ export default function ProductDetailPage() {
               <div className="space-y-2.5">
                 <button
                   type="button"
-                  onClick={() => setAddedToCart(true)}
+                  onClick={async () => {
+                    const res = await fetch("/api/cart/items/", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ product_id: product.id, quantity: 1 }),
+                    });
+                    if (res.status === 401) {
+                      window.location.href = "/login";
+                      return;
+                    }
+                    if (res.ok) setAddedToCart(true);
+                  }}
                   className="w-full py-3 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95 transition-opacity"
                 >
                   {addedToCart ? "به سبد خرید اضافه شد ✓" : "افزودن به سبد خرید"}
