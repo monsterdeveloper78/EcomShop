@@ -135,6 +135,8 @@ def product_detail(request, slug: str):
 def admin_dashboard(request):
     if not _has_role(request.user, ADMIN_DASHBOARD_ROLES):
         return Response({"detail": "دسترسی مجاز نیست."}, status=status.HTTP_403_FORBIDDEN)
+
+    can_view_finance = _has_role(request.user, COST_VIEW_ROLES)
     total_products = CanonicalProduct.objects.count()
     published_count = CanonicalProduct.objects.filter(
         status=CanonicalProduct.Status.PUBLISHED
@@ -145,8 +147,8 @@ def admin_dashboard(request):
     suppliers = [
         {
             "id": s.id,
-            "name": s.name,
-            "code": s.code,
+            "name": s.name if can_view_finance else "تأمین‌کننده مجاز",
+            "code": s.code if can_view_finance else None,
             "sync_status": s.sync_status,
             "reliability_score": s.reliability_score,
             "is_active": s.is_active,
@@ -159,19 +161,23 @@ def admin_dashboard(request):
             "is_sample_data": True,
             "kpis": {
                 "online_users": 142,
-                "sales_toman": 184500000,
-                "profit_toman": 27675000,
+                "sales_toman": 184500000 if can_view_finance else None,
+                "profit_toman": 27675000 if can_view_finance else None,
                 "orders_count": 38,
             },
-            "weekly_sales": [
-                {"day": "شنبه", "sales_toman": 21000000},
-                {"day": "یکشنبه", "sales_toman": 24500000},
-                {"day": "دوشنبه", "sales_toman": 19800000},
-                {"day": "سه‌شنبه", "sales_toman": 28400000},
-                {"day": "چهارشنبه", "sales_toman": 31200000},
-                {"day": "پنج‌شنبه", "sales_toman": 35600000},
-                {"day": "جمعه", "sales_toman": 24000000},
-            ],
+            "weekly_sales": (
+                [
+                    {"day": "شنبه", "sales_toman": 21000000},
+                    {"day": "یکشنبه", "sales_toman": 24500000},
+                    {"day": "دوشنبه", "sales_toman": 19800000},
+                    {"day": "سه‌شنبه", "sales_toman": 28400000},
+                    {"day": "چهارشنبه", "sales_toman": 31200000},
+                    {"day": "پنج‌شنبه", "sales_toman": 35600000},
+                    {"day": "جمعه", "sales_toman": 24000000},
+                ]
+                if can_view_finance
+                else []
+            ),
             "attention_items": [
                 {
                     "id": "att-1",

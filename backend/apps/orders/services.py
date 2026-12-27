@@ -53,8 +53,10 @@ def verify_payment_idempotent(
     amount_toman: int,
 ) -> tuple[PaymentTransaction, bool]:
     """Verify payment idempotently. Returns (transaction, created_now)."""
-    existing = PaymentTransaction.objects.filter(idempotency_key=idempotency_key).first()
+    existing = PaymentTransaction.objects.select_for_update().filter(idempotency_key=idempotency_key).first()
     if existing:
+        if existing.order_id != order.id or existing.amount_toman != amount_toman:
+            raise ValueError("کلید یکتا با سفارش یا مبلغ متفاوت قبلاً ثبت شده است.")
         return existing, False
 
     if amount_toman != order.total_toman:

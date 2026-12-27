@@ -2,6 +2,7 @@ import secrets
 from datetime import timedelta
 
 from django.contrib.auth import authenticate, login, logout
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -51,6 +52,7 @@ def otp_request(request):
 
 
 @api_view(["POST"])
+@transaction.atomic
 def otp_verify(request):
     raw_phone = request.data.get("phone_number", "")
     code = str(request.data.get("code", "")).strip()
@@ -60,7 +62,8 @@ def otp_verify(request):
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     challenge = (
-        OTPChallenge.objects.filter(phone_number=phone, is_used=False)
+        OTPChallenge.objects.select_for_update()
+        .filter(phone_number=phone, is_used=False)
         .order_by("-created_at")
         .first()
     )
@@ -98,6 +101,11 @@ def otp_verify(request):
         phone_number=phone,
         defaults={"is_phone_verified": True},
     )
+    if not user.is_active:
+        return Response(
+            {"detail": "حساب کاربری غیرفعال است."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
     if not user.is_phone_verified:
         user.is_phone_verified = True
         user.save(update_fields=["is_phone_verified"])

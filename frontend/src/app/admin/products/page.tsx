@@ -7,8 +7,8 @@ import { formatNumberFa, formatToman } from "@/lib/format";
 interface SupplierOfferItem {
   id: number;
   supplier_name: string;
-  supplier_sku: string;
-  acquisition_cost_toman: number;
+  supplier_sku: string | null;
+  acquisition_cost_toman: number | null;
   stock_estimate: number;
   delivery_days: number;
   warranty_text: string;
@@ -25,10 +25,10 @@ interface HubProduct {
   supply_label: string;
   status: string;
   status_label: string;
-  base_cost_toman: number;
+  base_cost_toman: number | null;
   selling_price_toman: number;
-  proposed_selling_price_toman: number;
-  profit_rule_label: string;
+  proposed_selling_price_toman: number | null;
+  profit_rule_label: string | null;
   supplier_offers: SupplierOfferItem[];
 }
 
@@ -48,20 +48,30 @@ export default function ProductHubPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [publishMessage, setPublishMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadHub = useCallback(() => {
     const params = new URLSearchParams();
     if (search.trim()) params.set("q", search.trim());
     if (statusFilter) params.set("status", statusFilter);
     fetch(`/api/admin/products/?${params.toString()}`)
-      .then((res) => res.json())
+      .then(async (res) => {
+        if (res.status === 401) throw new Error("لطفاً ابتدا وارد حساب کاربری مدیریتی خود شوید.");
+        if (res.status === 403) throw new Error("شما مجوز دسترسی به هاب محصول را ندارید.");
+        if (!res.ok) throw new Error("خطای سرور در دریافت اطلاعات هاب محصول.");
+        return res.json();
+      })
       .then((json: HubData) => {
+        setError(null);
         setData(json);
         if (json.products.length > 0 && !selectedId) {
           setSelectedId(json.products[0].id);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        setData(null);
+        setError(err.message);
+      });
   }, [search, statusFilter, selectedId]);
 
   useEffect(() => {
@@ -91,6 +101,11 @@ export default function ProductHubPage() {
 
   return (
     <AdminShell title="هاب محصول (Product Hub)">
+      {error && (
+        <div className="rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       {/* Counts */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
@@ -179,7 +194,9 @@ export default function ProductHubPage() {
                   >
                     <td className="py-3 font-medium">{p.title}</td>
                     <td className="py-3 text-xs text-[var(--text-secondary)]">{p.supply_label}</td>
-                    <td className="py-3 tabular-nums">{formatToman(p.base_cost_toman)}</td>
+                    <td className="py-3 tabular-nums">
+                      {p.base_cost_toman !== null ? formatToman(p.base_cost_toman) : "محرمانه"}
+                    </td>
                     <td className="py-3">
                       <span className="px-2.5 py-0.5 rounded-full text-xs bg-[var(--background)] border border-[var(--border)]">
                         {p.status_label}
@@ -220,7 +237,9 @@ export default function ProductHubPage() {
                       <div className="flex justify-between font-medium">
                         <span>{offer.supplier_name}</span>
                         <span className="tabular-nums">
-                          {formatToman(offer.acquisition_cost_toman)}
+                          {offer.acquisition_cost_toman !== null
+                            ? formatToman(offer.acquisition_cost_toman)
+                            : "محرمانه"}
                         </span>
                       </div>
                       <div className="text-[var(--text-secondary)] flex justify-between">
@@ -235,23 +254,27 @@ export default function ProductHubPage() {
               <div className="rounded-xl bg-[var(--accent-soft)]/70 border border-[var(--border)] p-4 space-y-2 text-sm">
                 <div className="flex justify-between text-xs text-[var(--text-secondary)]">
                   <span>قانون سود:</span>
-                  <span>{selectedProduct.profit_rule_label}</span>
+                  <span>{selectedProduct.profit_rule_label ?? "محرمانه"}</span>
                 </div>
                 <div className="flex justify-between font-bold">
                   <span>قیمت پیشنهادی فروش:</span>
                   <span className="tabular-nums text-[var(--primary)]">
-                    {formatToman(selectedProduct.proposed_selling_price_toman)}
+                    {selectedProduct.proposed_selling_price_toman !== null
+                      ? formatToman(selectedProduct.proposed_selling_price_toman)
+                      : "محرمانه"}
                   </span>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => handlePublish(selectedProduct)}
-                className="w-full py-2.5 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95 transition-opacity"
-              >
-                بررسی و انتشار در فروشگاه
-              </button>
+              {selectedProduct.proposed_selling_price_toman !== null && (
+                <button
+                  type="button"
+                  onClick={() => handlePublish(selectedProduct)}
+                  className="w-full py-2.5 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95 transition-opacity"
+                >
+                  بررسی و انتشار در فروشگاه
+                </button>
+              )}
             </>
           ) : (
             <p className="text-sm text-[var(--text-secondary)]">محصولی انتخاب نشده است.</p>

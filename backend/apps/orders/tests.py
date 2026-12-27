@@ -35,6 +35,14 @@ def test_order_snapshot_payment_idempotency_and_transitions():
     assert created2 is False
     assert tx2.id == tx1.id
 
+    # Reusing same idempotency_key with different amount is rejected
+    with pytest.raises(ValueError):
+        verify_payment_idempotent(
+            order=order,
+            idempotency_key="pay-key-001",
+            amount_toman=order.total_toman + 1000,
+        )
+
     # Invalid state transition is rejected
     with pytest.raises(ValueError):
         order.transition_to(Order.Status.DELIVERED)

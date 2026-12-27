@@ -7,8 +7,8 @@ import { formatNumberFa, formatToman } from "@/lib/format";
 interface DashboardData {
   kpis: {
     online_users: number;
-    sales_toman: number;
-    profit_toman: number;
+    sales_toman: number | null;
+    profit_toman: number | null;
     orders_count: number;
   };
   weekly_sales: { day: string; sales_toman: number }[];
@@ -31,12 +31,24 @@ interface DashboardData {
 
 export default function AdminDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/admin/dashboard/")
-      .then((res) => res.json())
-      .then(setData)
-      .catch(() => {});
+      .then(async (res) => {
+        if (res.status === 401) throw new Error("لطفاً ابتدا وارد حساب کاربری مدیریتی خود شوید.");
+        if (res.status === 403) throw new Error("شما مجوز دسترسی به داشبورد مدیریت را ندارید.");
+        if (!res.ok) throw new Error("خطای سرور در دریافت اطلاعات داشبورد.");
+        return res.json();
+      })
+      .then((json) => {
+        setError(null);
+        setData(json);
+      })
+      .catch((err) => {
+        setData(null);
+        setError(err.message);
+      });
   }, []);
 
   const maxSale = Math.max(
@@ -46,6 +58,11 @@ export default function AdminDashboardPage() {
 
   return (
     <AdminShell title="داشبورد مدیریت">
+      {error && (
+        <div className="rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       {/* KPI Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[
@@ -55,11 +72,19 @@ export default function AdminDashboardPage() {
           },
           {
             label: "فروش کل (نمونه)",
-            value: data ? formatToman(data.kpis.sales_toman) : "—",
+            value: data
+              ? data.kpis.sales_toman !== null
+                ? formatToman(data.kpis.sales_toman)
+                : "محرمانه / فاقد مجوز"
+              : "—",
           },
           {
             label: "سود ناخالص (نمونه)",
-            value: data ? formatToman(data.kpis.profit_toman) : "—",
+            value: data
+              ? data.kpis.profit_toman !== null
+                ? formatToman(data.kpis.profit_toman)
+                : "محرمانه / فاقد مجوز"
+              : "—",
           },
           {
             label: "سفارش‌های ثبت‌شده (نمونه)",

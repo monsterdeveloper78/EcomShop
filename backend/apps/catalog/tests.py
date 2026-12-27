@@ -99,3 +99,18 @@ def test_admin_endpoints_authorization_and_cost_masking():
         format="json",
     )
     assert pub_res.status_code == 403
+
+    # Dashboard masks financial KPIs and supplier names for support_agent / content_manager
+    cm_dash = cm_client.get("/api/admin/dashboard/")
+    assert cm_dash.status_code == 200
+    assert cm_dash.json()["kpis"]["sales_toman"] is None
+    assert cm_dash.json()["kpis"]["profit_toman"] is None
+    assert cm_dash.json()["weekly_sales"] == []
+
+    # finance_manager sees financial KPIs
+    fin_mgr = User.objects.create_user("09128888885", role=User.Role.FINANCE_MANAGER)
+    fin_client = APIClient()
+    fin_client.force_authenticate(user=fin_mgr)
+    fin_dash = fin_client.get("/api/admin/dashboard/")
+    assert fin_dash.status_code == 200
+    assert fin_dash.json()["kpis"]["sales_toman"] is not None
