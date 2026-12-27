@@ -2,11 +2,42 @@ from decimal import Decimal
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from apps.accounts.models import User
 from apps.core.money import apply_percentage_markup
 from .models import CanonicalProduct, Category, Supplier
+
+ADMIN_DASHBOARD_ROLES = {
+    User.Role.SUPERUSER,
+    User.Role.STORE_MANAGER,
+    User.Role.FINANCE_MANAGER,
+    User.Role.WAREHOUSE_MANAGER,
+    User.Role.CONTENT_MANAGER,
+    User.Role.SUPPORT_AGENT,
+}
+CATALOG_READ_ROLES = {
+    User.Role.SUPERUSER,
+    User.Role.STORE_MANAGER,
+    User.Role.FINANCE_MANAGER,
+    User.Role.WAREHOUSE_MANAGER,
+    User.Role.CONTENT_MANAGER,
+}
+COST_VIEW_ROLES = {
+    User.Role.SUPERUSER,
+    User.Role.STORE_MANAGER,
+    User.Role.FINANCE_MANAGER,
+}
+CATALOG_PUBLISH_ROLES = {
+    User.Role.SUPERUSER,
+    User.Role.STORE_MANAGER,
+}
+
+
+def _has_role(user, allowed_roles: set[str]) -> bool:
+    return bool(user and user.is_authenticated and (user.is_superuser or user.role in allowed_roles))
 
 
 def _serialize_product_card(product: CanonicalProduct) -> dict:
@@ -100,7 +131,10 @@ def product_detail(request, slug: str):
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def admin_dashboard(request):
+    if not _has_role(request.user, ADMIN_DASHBOARD_ROLES):
+        return Response({"detail": "دسترسی مجاز نیست."}, status=status.HTTP_403_FORBIDDEN)
     total_products = CanonicalProduct.objects.count()
     published_count = CanonicalProduct.objects.filter(
         status=CanonicalProduct.Status.PUBLISHED
@@ -180,7 +214,12 @@ def admin_dashboard(request):
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def admin_product_hub(request):
+    if not _has_role(request.user, CATALOG_READ_ROLES):
+        return Response({"detail": "دسترسی مجاز نیست."}, status=status.HTTP_403_FORBIDDEN)
+
+    can_view_costs = _has_role(request.user, COST_VIEW_ROLES)
     q = request.GET.get("q", "").strip()
     status_filter = request.GET.get("status", "").strip()
 
@@ -197,9 +236,9 @@ def admin_product_hub(request):
         offers = [
             {
                 "id": o.id,
-                "supplier_name": o.supplier.name,
-                "supplier_sku": o.supplier_sku,
-                "acquisition_cost_toman": o.acquisition_cost_toman,
+                "supplier_name": o.supplier.name if can_view_costs else "تأمین‌کننده مجاز",
+                "supplier_sku": o.supplier_sku if can_view_costs else None,
+                "acquisition_cost_toman": o.acquisition_cost_toman if can_view_costs else None,
                 "stock_estimate": o.stock_estimate,
                 "delivery_days": o.delivery_days,
                 "warranty_text": o.warranty_text,
@@ -214,9 +253,9 @@ def admin_product_hub(request):
             {
                 **_serialize_product_card(p),
                 "status_label": p.get_status_display(),
-                "base_cost_toman": p.base_cost_toman,
-                "proposed_selling_price_toman": proposed_price,
-                "profit_rule_label": "حاشیه استاندارد ۱۵٪",
+                "base_cost_toman": p.base_cost_toman if can_view_costs else None,
+                "proposed_selling_price_toman": proposed_price if can_view_costs else None,
+                "profit_rule_label": "حاشیه استاندارد ۱۵٪" if can_view_costs else None,
                 "supplier_offers": offers,
             }
         )
@@ -242,7 +281,10 @@ def admin_product_hub(request):
 
 
 @api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def admin_product_publish(request, product_id: int):
+    if not _has_role(request.user, CATALOG_PUBLISH_ROLES):
+        return Response({"detail": "مجوز انتشار محصول را ندارید."}, status=status.HTTP_403_FORBIDDEN)
     product = get_object_or_404(CanonicalProduct, id=product_id)
     proposed_price = request.data.get("selling_price_toman", product.selling_price_toman)
     try:
