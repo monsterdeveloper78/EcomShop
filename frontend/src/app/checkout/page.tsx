@@ -17,6 +17,13 @@ interface CartItem {
 export default function CheckoutPage() {
   const [items, setItems] = useState<CartItem[]>([]);
   const [subtotal, setSubtotal] = useState(0);
+  const [quote, setQuote] = useState<{
+    quote_id: number;
+    shipping_toman: number;
+    total_toman: number;
+    expires_at: string;
+  } | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [orderResult, setOrderResult] = useState<{
     order_code: string;
@@ -43,7 +50,7 @@ export default function CheckoutPage() {
     loadCart();
   }, []);
 
-  async function handleCheckout() {
+  async function handleRequestQuote() {
     setError(null);
     const quoteRes = await fetch("/api/checkout/quote/", {
       method: "POST",
@@ -55,27 +62,39 @@ export default function CheckoutPage() {
       setError(quoteData.detail || "خطا در صدور پیش‌فاکتور");
       return;
     }
+    setQuote(quoteData);
+  }
 
-    const res = await fetch("/api/checkout/", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Idempotency-Key": `ui-${quoteData.quote_id}`,
-      },
-      body: JSON.stringify({
-        quote_id: quoteData.quote_id,
-        shipping_method: "standard",
-        simulate_payment: true,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.detail || "خطا در ثبت سفارش");
-      return;
+  async function handleConfirmCheckout() {
+    if (!quote || isSubmitting) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      const res = await fetch("/api/checkout/", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": `quote-${quote.quote_id}`,
+        },
+        body: JSON.stringify({
+          quote_id: quote.quote_id,
+          shipping_method: "standard",
+          simulate_payment: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 409) setQuote(null);
+        setError(data.detail || "خطا در ثبت سفارش");
+        return;
+      }
+      setOrderResult(data);
+      setItems([]);
+      setSubtotal(0);
+      setQuote(null);
+    } finally {
+      setIsSubmitting(false);
     }
-    setOrderResult(data);
-    setItems([]);
-    setSubtotal(0);
   }
 
   return (
@@ -160,13 +179,30 @@ export default function CheckoutPage() {
                     {formatToman(subtotal + 50000)}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCheckout}
-                  className="w-full py-3 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95"
-                >
-                  ثبت سفارش (شبیه‌ساز پرداخت توسعه)
-                </button>
+                {!quote ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestQuote}
+                    className="w-full py-3 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95"
+                  >
+                    دریافت پیش‌فاکتور رسمی
+                  </button>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-[var(--accent-soft)] p-3 text-xs text-[var(--text-primary)]">
+                      پیش‌فاکتور #{formatNumberFa(quote.quote_id)} با مبلغ کل{" "}
+                      <span className="font-bold">{formatToman(quote.total_toman)}</span> صادر شد.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={handleConfirmCheckout}
+                      className="w-full py-3 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95 disabled:opacity-50"
+                    >
+                      {isSubmitting ? "در حال ثبت..." : "تأیید و ثبت نهایی سفارش (شبیه‌ساز توسعه)"}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>

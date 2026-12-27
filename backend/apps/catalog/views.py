@@ -1,6 +1,9 @@
+from datetime import timedelta
 from decimal import Decimal
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
@@ -303,6 +306,7 @@ def admin_product_hub(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@transaction.atomic
 def admin_product_publish(request, product_id: int):
     if not _has_role(request.user, CATALOG_PUBLISH_ROLES):
         return Response({"detail": "مجوز انتشار محصول را ندارید."}, status=status.HTTP_403_FORBIDDEN)
@@ -323,7 +327,11 @@ def admin_product_publish(request, product_id: int):
         )
 
     if product.supply_mode == CanonicalProduct.SupplyMode.SUPPLIER:
-        if not product.supplier_offers.filter(freshness_status="fresh").exists():
+        cutoff = timezone.now() - timedelta(hours=24)
+        if not product.supplier_offers.filter(
+            freshness_status="fresh",
+            observed_at__gte=cutoff,
+        ).exists():
             return Response(
                 {"detail": "پیشنهاد تازه از تأمین‌کننده برای انتشار این کالا وجود ندارد."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -336,7 +344,8 @@ def admin_product_publish(request, product_id: int):
         )
 
     old_price = product.selling_price_toman
-    _, rule_label = preview_product_price(product)
+    preview_price, rule_label = preview_product_price(product)
+    is_override = preview_price is None or proposed_price != preview_price
     product.selling_price_toman = proposed_price
     product.status = CanonicalProduct.Status.PUBLISHED
     product.save(update_fields=["selling_price_toman", "status", "updated_at"])
@@ -347,6 +356,7 @@ def admin_product_publish(request, product_id: int):
             new_price_toman=proposed_price,
             rule_name=rule_label,
             actor_phone=request.user.phone_number,
+            is_manual_override=is_override,
         )
     return Response(
         {

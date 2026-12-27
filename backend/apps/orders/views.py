@@ -124,12 +124,18 @@ def checkout_quote_view(request):
     )
 
 
-def _request_fingerprint(shipping_method: str, quote_id, simulate_payment: bool) -> str:
+def _request_fingerprint(
+    shipping_method: str,
+    quote_id,
+    simulate_payment: bool,
+    confirm_supplier_estimate: bool,
+) -> str:
     payload = json.dumps(
         {
             "shipping_method": shipping_method,
             "quote_id": quote_id,
             "simulate_payment": simulate_payment,
+            "confirm_supplier_estimate": confirm_supplier_estimate,
         },
         sort_keys=True,
     )
@@ -159,7 +165,9 @@ def checkout_view(request):
         or request.data.get("idempotency_key")
         or None
     )
-    req_hash = _request_fingerprint(shipping_method, quote_id, simulate_payment)
+    req_hash = _request_fingerprint(
+        shipping_method, quote_id, simulate_payment, confirm_supplier_estimate
+    )
 
     if idempotency_key:
         existing_order = Order.objects.filter(
@@ -289,6 +297,11 @@ def checkout_view(request):
                 user=request.user,
             ).first()
             if existing_order:
+                if existing_order.checkout_request_hash != req_hash:
+                    return Response(
+                        {"detail": "کلید یکتا با درخواست متفاوت قبلاً استفاده شده است."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 return Response(
                     {
                         "order_code": existing_order.order_code,

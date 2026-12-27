@@ -23,14 +23,14 @@ def select_pricing_rule(
     return qs.filter(scope=PricingRule.Scope.GLOBAL).first()
 
 
-def preview_product_price(product: CanonicalProduct) -> tuple[int, str]:
+def preview_product_price(product: CanonicalProduct) -> tuple[int | None, str]:
     selected_offer = product.supplier_offers.filter(is_selected=True).first()
     rule = select_pricing_rule(
         product,
         supplier=selected_offer.supplier if selected_offer else None,
     )
     if not rule:
-        return apply_percentage_markup(product.base_cost_toman, Decimal("15")), "حاشیه پیش‌فرض ۱۵٪"
+        return None, "بدون قانون قیمت‌گذاری فعال"
     return evaluate_pricing_rule(product.base_cost_toman, rule), rule.name
 
 
@@ -41,6 +41,7 @@ def record_price_change(
     new_price_toman: int,
     rule_name: str,
     actor_phone: str,
+    is_manual_override: bool = False,
     reason: str = "انتشار محصول",
 ) -> PriceHistory:
     return PriceHistory.objects.create(
@@ -48,6 +49,7 @@ def record_price_change(
         old_price_toman=old_price_toman,
         new_price_toman=new_price_toman,
         rule_name=rule_name,
+        is_manual_override=is_manual_override,
         actor_phone=actor_phone,
         reason=reason,
     )

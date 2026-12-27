@@ -37,6 +37,7 @@ class PriceHistory(models.Model):
     old_price_toman = models.BigIntegerField()
     new_price_toman = models.BigIntegerField()
     rule_name = models.CharField(max_length=120, blank=True, default="")
+    is_manual_override = models.BooleanField(default=False)
     actor_phone = models.CharField(max_length=20, blank=True, default="system")
     reason = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
