@@ -94,7 +94,11 @@ def test_end_to_end_cart_checkout_inventory_and_accounting(settings):
     add_res = client.post("/api/cart/items/", {"product_id": product.id, "quantity": 2}, format="json")
     assert add_res.status_code == 201
 
-    chk_res = client.post("/api/checkout/", {"simulate_payment": True}, format="json")
+    q_res = client.post("/api/checkout/quote/", {"shipping_method": "standard"}, format="json")
+    assert q_res.status_code == 201
+    quote_id = q_res.json()["quote_id"]
+
+    chk_res = client.post("/api/checkout/", {"quote_id": quote_id, "simulate_payment": True}, format="json")
     assert chk_res.status_code == 201
     order_code = chk_res.json()["order_code"]
     assert chk_res.json()["status"] == Order.Status.PAID
@@ -134,7 +138,9 @@ def test_checkout_atomicity_rollback_and_cart_preserved(settings):
     client.post("/api/cart/items/", {"product_id": products[0].id, "quantity": 2}, format="json")
     client.post("/api/cart/items/", {"product_id": products[1].id, "quantity": 3}, format="json")
 
-    res = client.post("/api/checkout/", {"simulate_payment": True}, format="json")
+    q_res = client.post("/api/checkout/quote/", {"shipping_method": "standard"}, format="json")
+    assert q_res.status_code == 201
+    res = client.post("/api/checkout/", {"quote_id": q_res.json()["quote_id"], "simulate_payment": True}, format="json")
     assert res.status_code == 409
 
     # Entire transaction rolled back
@@ -166,9 +172,13 @@ def test_checkout_idempotency_key_replay(settings):
     client.force_authenticate(user=user)
     client.post("/api/cart/items/", {"product_id": product.id, "quantity": 1}, format="json")
 
-    r1 = client.post("/api/checkout/", {"simulate_payment": True, "idempotency_key": "chk-001"}, format="json")
+    q_res = client.post("/api/checkout/quote/", {"shipping_method": "standard"}, format="json")
+    assert q_res.status_code == 201
+    qid = q_res.json()["quote_id"]
+
+    r1 = client.post("/api/checkout/", {"quote_id": qid, "simulate_payment": True, "idempotency_key": "chk-001"}, format="json")
     assert r1.status_code == 201
-    r2 = client.post("/api/checkout/", {"simulate_payment": True, "idempotency_key": "chk-001"}, format="json")
+    r2 = client.post("/api/checkout/", {"quote_id": qid, "simulate_payment": True, "idempotency_key": "chk-001"}, format="json")
     assert r2.status_code == 200
     assert r2.json()["idempotent_replay"] is True
     assert Order.objects.count() == 1
@@ -202,7 +212,7 @@ def test_shipping_quote_revalidation_and_supplier_confirmation(settings):
     client.post("/api/cart/items/", {"product_id": owned_p.id, "quantity": 1}, format="json")
 
     # Unknown shipping method rejected
-    bad_ship = client.post("/api/checkout/", {"shipping_method": "free_hack"}, format="json")
+    bad_ship = client.post("/api/checkout/", {"quote_id": 1, "shipping_method": "free_hack"}, format="json")
     assert bad_ship.status_code == 400
 
     # Quote created, then price changes -> 409 Conflict

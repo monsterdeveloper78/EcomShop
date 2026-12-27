@@ -191,19 +191,24 @@ def checkout_view(request):
             if not cart_items:
                 return Response({"detail": "سبد خرید خالی است."}, status=status.HTTP_400_BAD_REQUEST)
 
-            if quote_id is not None:
-                quote = get_object_or_404(CheckoutQuote, id=quote_id, user=request.user)
-                if timezone.now() > quote.expires_at:
-                    raise InsufficientStockError("پیش‌فاکتور منقضی شده است؛ لطفاً دوباره تأیید کنید.")
-                quoted_prices = {
-                    item["product_id"]: item["unit_price_toman"]
-                    for item in quote.items_snapshot
-                }
-                for ci in cart_items:
-                    if quoted_prices.get(ci.product_id) != ci.product.selling_price_toman:
-                        raise InsufficientStockError(
-                            "قیمت کالا تغییر کرده است؛ لطفاً پیش‌فاکتور جدید را تأیید کنید."
-                        )
+            quote = get_object_or_404(CheckoutQuote, id=quote_id, user=request.user)
+            if timezone.now() > quote.expires_at:
+                raise InsufficientStockError("پیش‌فاکتور منقضی شده است؛ لطفاً دوباره تأیید کنید.")
+            if quote.shipping_method != shipping_method or quote.shipping_toman != shipping_toman:
+                raise InsufficientStockError("روش یا هزینه ارسال با پیش‌فاکتور مطابقت ندارد.")
+
+            quoted_items = {
+                item["product_id"]: (item["quantity"], item["unit_price_toman"])
+                for item in quote.items_snapshot
+            }
+            current_items = {
+                ci.product_id: (ci.quantity, ci.product.selling_price_toman)
+                for ci in cart_items
+            }
+            if quoted_items != current_items:
+                raise InsufficientStockError(
+                    "سبد خرید یا قیمت کالاها نسبت به پیش‌فاکتور تغییر کرده است؛ لطفاً پیش‌فاکتور جدید بگیرید."
+                )
 
             for ci in cart_items:
                 if ci.product.status != CanonicalProduct.Status.PUBLISHED:

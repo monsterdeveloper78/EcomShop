@@ -45,10 +45,28 @@ export default function CheckoutPage() {
 
   async function handleCheckout() {
     setError(null);
-    const res = await fetch("/api/checkout/", {
+    const quoteRes = await fetch("/api/checkout/quote/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ simulate_payment: true }),
+      body: JSON.stringify({ shipping_method: "standard" }),
+    });
+    const quoteData = await quoteRes.json();
+    if (!quoteRes.ok) {
+      setError(quoteData.detail || "خطا در صدور پیش‌فاکتور");
+      return;
+    }
+
+    const res = await fetch("/api/checkout/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": `ui-${quoteData.quote_id}`,
+      },
+      body: JSON.stringify({
+        quote_id: quoteData.quote_id,
+        shipping_method: "standard",
+        simulate_payment: true,
+      }),
     });
     const data = await res.json();
     if (!res.ok) {

@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.accounts.models import User
-from apps.core.money import apply_percentage_markup
+from apps.pricing.services import preview_product_price, record_price_change
 from .models import CanonicalProduct, Category, Supplier
 
 ADMIN_DASHBOARD_ROLES = {
@@ -265,15 +265,14 @@ def admin_product_hub(request):
             }
             for o in p.supplier_offers.all()
         ]
-        # Default 15% markup preview using exact Decimal arithmetic
-        proposed_price = apply_percentage_markup(p.base_cost_toman, Decimal("15"))
+        proposed_price, rule_label = preview_product_price(p)
         products_data.append(
             {
                 **_serialize_product_card(p),
                 "status_label": p.get_status_display(),
                 "base_cost_toman": p.base_cost_toman if can_view_costs else None,
                 "proposed_selling_price_toman": proposed_price if can_view_costs else None,
-                "profit_rule_label": "حاشیه استاندارد ۱۵٪" if can_view_costs else None,
+                "profit_rule_label": rule_label if can_view_costs else None,
                 "supplier_offers": offers,
             }
         )
@@ -317,15 +316,38 @@ def admin_product_publish(request, product_id: int):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    if product.base_cost_toman <= 0:
+        return Response(
+            {"detail": "قیمت تمام‌شده معتبر برای انتشار ثبت نشده است."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if product.supply_mode == CanonicalProduct.SupplyMode.SUPPLIER:
+        if not product.supplier_offers.filter(freshness_status="fresh").exists():
+            return Response(
+                {"detail": "پیشنهاد تازه از تأمین‌کننده برای انتشار این کالا وجود ندارد."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     if proposed_price < product.base_cost_toman:
         return Response(
             {"detail": "قیمت فروش نمی‌تواند کمتر از قیمت تمام‌شده باشد."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    old_price = product.selling_price_toman
+    _, rule_label = preview_product_price(product)
     product.selling_price_toman = proposed_price
     product.status = CanonicalProduct.Status.PUBLISHED
     product.save(update_fields=["selling_price_toman", "status", "updated_at"])
+    if old_price != proposed_price:
+        record_price_change(
+            product=product,
+            old_price_toman=old_price,
+            new_price_toman=proposed_price,
+            rule_name=rule_label,
+            actor_phone=request.user.phone_number,
+        )
     return Response(
         {
             "id": product.id,
