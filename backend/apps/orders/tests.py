@@ -52,6 +52,25 @@ def test_order_snapshot_payment_idempotency_and_transitions(settings):
             amount_toman=order.total_toman,
         )
 
+    # Unknown provider is rejected even in DEBUG
+    with pytest.raises(ValueError):
+        verify_payment_idempotent(
+            order=order,
+            idempotency_key="pay-key-003",
+            amount_toman=order.total_toman,
+            provider="arbitrary_gateway",
+        )
+
+    # Non-DEBUG environment fails closed
+    settings.DEBUG = False
+    with pytest.raises(ValueError):
+        verify_payment_idempotent(
+            order=order,
+            idempotency_key="pay-key-004",
+            amount_toman=order.total_toman,
+            provider="null_dev",
+        )
+
     # Invalid state transition is rejected
     with pytest.raises(ValueError):
         order.transition_to(Order.Status.DELIVERED)

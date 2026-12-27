@@ -50,6 +50,20 @@ def test_new_otp_invalidates_older_unused_otp():
 
 
 @pytest.mark.django_db
+def test_password_login_throttling(settings):
+    settings.PASSWORD_LOGIN_MAX_ATTEMPTS = 2
+    User.objects.create_user("09123456781", password="CorrectPassword123!")
+    client = APIClient()
+
+    r1 = client.post("/api/auth/login/", {"phone_number": "09123456781", "password": "wrong"}, format="json")
+    assert r1.status_code == 401
+    r2 = client.post("/api/auth/login/", {"phone_number": "09123456781", "password": "wrong"}, format="json")
+    assert r2.status_code == 401
+    r3 = client.post("/api/auth/login/", {"phone_number": "09123456781", "password": "CorrectPassword123!"}, format="json")
+    assert r3.status_code == 429
+
+
+@pytest.mark.django_db
 def test_cross_user_address_isolation():
     u1 = User.objects.create_user("09120000001", password="StrongPass123!")
     u2 = User.objects.create_user("09120000002", password="StrongPass123!")

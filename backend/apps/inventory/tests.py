@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 import pytest
 from django.core.management import call_command
+from django.db import close_old_connections, connection
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
@@ -46,3 +48,33 @@ def test_inventory_reservation_prevents_overselling():
             quantity=2,
             reference_code="ORD-2",
         )
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="Requires PostgreSQL for real concurrent row locking")
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_inventory_reservation_postgres():
+    call_command("seed_demo_data")
+    wh = Warehouse.objects.create(name="انبار هم‌زمان", code="THR-CONC")
+    product = CanonicalProduct.objects.first()
+    StockLevel.objects.create(warehouse=wh, product=product, owned_qty=3)
+
+    def attempt(idx: int) -> bool:
+        close_old_connections()
+        try:
+            reserve_owned_stock(
+                warehouse_id=wh.id,
+                product_id=product.id,
+                quantity=2,
+                reference_code=f"CONC-{idx}",
+            )
+            return True
+        except InsufficientStockError:
+            return False
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(attempt, range(4)))
+
+    assert results.count(True) == 1
+    assert results.count(False) == 3

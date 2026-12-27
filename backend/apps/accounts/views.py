@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -15,6 +16,7 @@ from .sms import get_sms_provider
 
 
 @api_view(["POST"])
+@transaction.atomic
 def otp_request(request):
     raw_phone = request.data.get("phone_number", "")
     try:
@@ -139,13 +141,26 @@ def password_login(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
+    cache_key = f"pwd_login_attempts:{phone}"
+    max_attempts = getattr(settings, "PASSWORD_LOGIN_MAX_ATTEMPTS", 5)
+    window_seconds = getattr(settings, "PASSWORD_LOGIN_WINDOW_MINUTES", 10) * 60
+    attempts = cache.get(cache_key, 0)
+    if attempts >= max_attempts:
+        return Response(
+            {"detail": "تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً بعداً تلاش کنید."},
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
     user = authenticate(request, username=phone, password=password)
     if user is None:
+        if cache.add(cache_key, 1, timeout=window_seconds) is False:
+            cache.incr(cache_key)
         return Response(
             {"detail": "شماره موبایل یا رمز عبور نادرست است."},
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
+    cache.delete(cache_key)
     login(request, user)
     return Response(
         {

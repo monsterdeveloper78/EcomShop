@@ -54,9 +54,9 @@ def verify_payment_idempotent(
     amount_toman: int,
     provider: str = "null_dev",
 ) -> tuple[PaymentTransaction, bool]:
-    """Verify payment idempotently. Returns (transaction, created_now)."""
-    if provider == "null_dev" and not settings.DEBUG:
-        raise ValueError("درگاه آزمایشی در محیط تولید غیرفعال است.")
+    """Verify payment idempotently. Fail closed unless dev simulator in DEBUG."""
+    if not settings.DEBUG or provider != "null_dev":
+        raise ValueError("درگاه پرداخت معتبر پیکربندی نشده است.")
 
     existing = PaymentTransaction.objects.select_for_update().filter(idempotency_key=idempotency_key).first()
     if existing:
