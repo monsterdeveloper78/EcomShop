@@ -1,6 +1,7 @@
 import secrets
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.db import transaction
 from django.utils import timezone
@@ -21,16 +22,21 @@ def otp_request(request):
     except ValueError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-    # Throttle: max 3 active challenges in last 5 minutes
+    # Configurable throttle: max N challenges in window
+    window_minutes = getattr(settings, "OTP_WINDOW_MINUTES", 5)
+    max_requests = getattr(settings, "OTP_MAX_REQUESTS_PER_WINDOW", 3)
     recent_count = OTPChallenge.objects.filter(
         phone_number=phone,
-        created_at__gte=timezone.now() - timedelta(minutes=5),
+        created_at__gte=timezone.now() - timedelta(minutes=window_minutes),
     ).count()
-    if recent_count >= 3:
+    if recent_count >= max_requests:
         return Response(
             {"detail": "تعداد درخواست‌ها بیش از حد مجاز است. لطفاً چند دقیقه صبر کنید."},
             status=status.HTTP_429_TOO_MANY_REQUESTS,
         )
+
+    # Invalidate any prior unused OTPs so older codes cannot be reused
+    OTPChallenge.objects.filter(phone_number=phone, is_used=False).update(is_used=True)
 
     code = f"{secrets.randbelow(900000) + 100000}"
     OTPChallenge.objects.create(
@@ -103,7 +109,7 @@ def otp_verify(request):
     )
     if not user.is_active:
         return Response(
-            {"detail": "حساب کاربری غیرفعال است."},
+            {"detail": "ورود امکان‌پذیر نیست."},
             status=status.HTTP_403_FORBIDDEN,
         )
     if not user.is_phone_verified:

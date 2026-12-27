@@ -193,20 +193,32 @@ def admin_dashboard(request):
             "recent_orders": [
                 {
                     "order_code": "NB-1405-1042",
-                    "customer": "سارا محمدی (نمونه)",
-                    "total_toman": 14800000,
+                    "customer": (
+                        "سارا محمدی (نمونه)"
+                        if (can_view_finance or request.user.role == User.Role.SUPPORT_AGENT)
+                        else "مشتری (محرمانه)"
+                    ),
+                    "total_toman": 14800000 if can_view_finance else None,
                     "status": "در حال آماده‌سازی",
                 },
                 {
                     "order_code": "NB-1405-1041",
-                    "customer": "امیرحسین رضایی (نمونه)",
-                    "total_toman": 6250000,
+                    "customer": (
+                        "امیرحسین رضایی (نمونه)"
+                        if (can_view_finance or request.user.role == User.Role.SUPPORT_AGENT)
+                        else "مشتری (محرمانه)"
+                    ),
+                    "total_toman": 6250000 if can_view_finance else None,
                     "status": "ارسال شده",
                 },
                 {
                     "order_code": "NB-1405-1040",
-                    "customer": "مریم کریمی (نمونه)",
-                    "total_toman": 31900000,
+                    "customer": (
+                        "مریم کریمی (نمونه)"
+                        if (can_view_finance or request.user.role == User.Role.SUPPORT_AGENT)
+                        else "مشتری (محرمانه)"
+                    ),
+                    "total_toman": 31900000 if can_view_finance else None,
                     "status": "تأیید پرداخت",
                 },
             ],
@@ -275,6 +287,10 @@ def admin_product_hub(request):
 
     return Response(
         {
+            "permissions": {
+                "can_view_costs": can_view_costs,
+                "can_publish": _has_role(request.user, CATALOG_PUBLISH_ROLES),
+            },
             "counts": {
                 "products": total,
                 "matches": matches_count,

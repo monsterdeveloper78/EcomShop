@@ -1,5 +1,7 @@
 import hashlib
+import hmac
 import re
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 from django.utils import timezone
@@ -72,7 +74,11 @@ class OTPChallenge(models.Model):
 
     @staticmethod
     def hash_code(phone_number: str, code: str) -> str:
-        return hashlib.sha256(f"{phone_number}:{code}".encode("utf-8")).hexdigest()
+        return hmac.new(
+            settings.SECRET_KEY.encode("utf-8"),
+            f"{phone_number}:{code}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
 
     def is_expired(self) -> bool:
         return timezone.now() > self.expires_at

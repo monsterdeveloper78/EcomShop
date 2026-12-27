@@ -95,6 +95,9 @@ USE_TZ = True
 
 AUTH_USER_MODEL = "accounts.User"
 
+OTP_WINDOW_MINUTES = int(os.environ.get("OTP_WINDOW_MINUTES", "5"))
+OTP_MAX_REQUESTS_PER_WINDOW = int(os.environ.get("OTP_MAX_REQUESTS_PER_WINDOW", "3"))
+
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

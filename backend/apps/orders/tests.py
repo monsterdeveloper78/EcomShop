@@ -8,7 +8,8 @@ from apps.orders.services import create_order_snapshot, verify_payment_idempoten
 
 
 @pytest.mark.django_db
-def test_order_snapshot_payment_idempotency_and_transitions():
+def test_order_snapshot_payment_idempotency_and_transitions(settings):
+    settings.DEBUG = True
     call_command("seed_demo_data")
     user = User.objects.create_user("09123333333")
     product = CanonicalProduct.objects.filter(status=CanonicalProduct.Status.PUBLISHED).first()
@@ -41,6 +42,14 @@ def test_order_snapshot_payment_idempotency_and_transitions():
             order=order,
             idempotency_key="pay-key-001",
             amount_toman=order.total_toman + 1000,
+        )
+
+    # Different idempotency_key on already-paid order is rejected
+    with pytest.raises(ValueError):
+        verify_payment_idempotent(
+            order=order,
+            idempotency_key="pay-key-002",
+            amount_toman=order.total_toman,
         )
 
     # Invalid state transition is rejected

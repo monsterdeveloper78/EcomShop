@@ -1,5 +1,6 @@
 import secrets
 from datetime import timedelta
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -51,13 +52,20 @@ def verify_payment_idempotent(
     order: Order,
     idempotency_key: str,
     amount_toman: int,
+    provider: str = "null_dev",
 ) -> tuple[PaymentTransaction, bool]:
     """Verify payment idempotently. Returns (transaction, created_now)."""
+    if provider == "null_dev" and not settings.DEBUG:
+        raise ValueError("درگاه آزمایشی در محیط تولید غیرفعال است.")
+
     existing = PaymentTransaction.objects.select_for_update().filter(idempotency_key=idempotency_key).first()
     if existing:
         if existing.order_id != order.id or existing.amount_toman != amount_toman:
             raise ValueError("کلید یکتا با سفارش یا مبلغ متفاوت قبلاً ثبت شده است.")
         return existing, False
+
+    if order.status != Order.Status.PENDING_PAYMENT:
+        raise ValueError("این سفارش در وضعیت در انتظار پرداخت نیست.")
 
     if amount_toman != order.total_toman:
         raise ValueError("مبلغ پرداخت با مبلغ سفارش مطابقت ندارد.")

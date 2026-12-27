@@ -33,6 +33,10 @@ interface HubProduct {
 }
 
 interface HubData {
+  permissions?: {
+    can_view_costs: boolean;
+    can_publish: boolean;
+  };
   counts: {
     products: number;
     matches: number;
@@ -266,15 +270,16 @@ export default function ProductHubPage() {
                 </div>
               </div>
 
-              {selectedProduct.proposed_selling_price_toman !== null && (
-                <button
-                  type="button"
-                  onClick={() => handlePublish(selectedProduct)}
-                  className="w-full py-2.5 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95 transition-opacity"
-                >
-                  بررسی و انتشار در فروشگاه
-                </button>
-              )}
+              {data?.permissions?.can_publish &&
+                selectedProduct.proposed_selling_price_toman !== null && (
+                  <button
+                    type="button"
+                    onClick={() => handlePublish(selectedProduct)}
+                    className="w-full py-2.5 rounded-xl bg-[var(--primary)] text-white text-sm font-medium hover:opacity-95 transition-opacity"
+                  >
+                    بررسی و انتشار در فروشگاه
+                  </button>
+                )}
             </>
           ) : (
             <p className="text-sm text-[var(--text-secondary)]">محصولی انتخاب نشده است.</p>

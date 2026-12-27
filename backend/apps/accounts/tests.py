@@ -32,6 +32,24 @@ def test_otp_verify_single_use_and_attempt_limit():
 
 
 @pytest.mark.django_db
+def test_new_otp_invalidates_older_unused_otp():
+    client = APIClient()
+    phone = "09123456780"
+    old_code = "111111"
+    OTPChallenge.objects.create(
+        phone_number=phone,
+        code_hash=OTPChallenge.hash_code(phone, old_code),
+        expires_at=timezone.now() + timedelta(minutes=3),
+    )
+    req = client.post("/api/auth/otp/request/", {"phone_number": phone}, format="json")
+    assert req.status_code == 200
+
+    # Old code must now be invalidated
+    old_try = client.post("/api/auth/otp/verify/", {"phone_number": phone, "code": old_code}, format="json")
+    assert old_try.status_code == 400
+
+
+@pytest.mark.django_db
 def test_cross_user_address_isolation():
     u1 = User.objects.create_user("09120000001", password="StrongPass123!")
     u2 = User.objects.create_user("09120000002", password="StrongPass123!")
