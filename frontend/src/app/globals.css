@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+:root {
+  --background: #F7F2EA;
+  --surface: #FFFDF9;
+  --text-primary: #342B25;
+  --text-secondary: #7D6E62;
+  --border: #E5D8CB;
+  --primary: #A64E32;
+  --accent-soft: #F5E3D8;
+  --highlight: #EAD7C4;
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    background-color: var(--background);
+    color: var(--text-primary);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--text-primary);
+    font-family: var(--font-vazirmatn), Tahoma, sans-serif;
+    line-height: 1.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
